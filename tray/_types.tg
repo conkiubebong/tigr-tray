@@ -1,0 +1,41 @@
+"""Shared data types for tigr-tray (imported by both the public API and backends)."""
+
+
+class TrayMenuItem:
+    """One entry in the context menu."""
+
+    id: str
+    label: str
+    enabled: bool
+
+    def __init__(self, id: str, label: str, enabled: bool) -> None:
+        self.id = id
+        self.label = label
+        self.enabled = enabled
+
+
+class TrayMenu:
+    """Context menu attached to the tray icon."""
+
+    items: list[TrayMenuItem]
+
+    def __init__(self, items: list[TrayMenuItem]) -> None:
+        self.items = items
+
+
+class TrayEvent:
+    """An event returned by tray_poll_event.
+
+    kind values:
+        ""            timeout, no event
+        "click"       left-button click on the icon
+        "right_click" right-button click on the icon
+        "menu_item"   a menu item was selected; item_id names which one
+    """
+
+    kind: str
+    item_id: str
+
+    def __init__(self, kind: str, item_id: str) -> None:
+        self.kind = kind
+        self.item_id = item_id

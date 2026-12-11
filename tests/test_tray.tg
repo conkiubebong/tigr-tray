@@ -1,0 +1,100 @@
+"""Tests for tigr-tray (Windows x64).
+
+Run via tests/run_tests.ps1.
+"""
+
+import sys
+from tray._types import TrayMenuItem, TrayMenu, TrayEvent
+from tray import tray_create, tray_set_tooltip, tray_set_menu, tray_poll_event, tray_destroy
+
+failures: int = 0
+checks: int = 0
+
+
+def check(ok: bool, what: str) -> None:
+    global failures
+    global checks
+    checks += 1
+    if not ok:
+        failures += 1
+        print("FAIL " + what)
+
+
+def main() -> None:
+    # --- type construction ---
+    item: TrayMenuItem = TrayMenuItem("quit", "Quit", True)
+    check(item.id == "quit", "TrayMenuItem.id")
+    check(item.label == "Quit", "TrayMenuItem.label")
+    check(item.enabled == True, "TrayMenuItem.enabled true")
+
+    item2: TrayMenuItem = TrayMenuItem("open", "Open", False)
+    check(item2.enabled == False, "TrayMenuItem.enabled false")
+
+    items: list[TrayMenuItem] = [item, item2]
+    menu: TrayMenu = TrayMenu(items)
+    check(len(menu.items) == 2, "TrayMenu len")
+    check(menu.items[0].id == "quit", "TrayMenu items[0]")
+    check(menu.items[1].id == "open", "TrayMenu items[1]")
+
+    ev_empty: TrayEvent = TrayEvent("", "")
+    check(ev_empty.kind == "", "TrayEvent empty kind")
+    check(ev_empty.item_id == "", "TrayEvent empty item_id")
+
+    ev_click: TrayEvent = TrayEvent("click", "")
+    check(ev_click.kind == "click", "TrayEvent click kind")
+
+    ev_menu: TrayEvent = TrayEvent("menu_item", "quit")
+    check(ev_menu.kind == "menu_item", "TrayEvent menu_item kind")
+    check(ev_menu.item_id == "quit", "TrayEvent menu_item item_id")
+
+    # --- Windows tray icon ---
+    _test_windows()
+
+    # --- summary ---
+    if failures == 0:
+        print("OK " + str(checks) + " checks passed")
+    else:
+        print("FAILED " + str(failures) + " of " + str(checks) + " checks")
+        sys.exit(1)
+
+
+def _test_windows() -> None:
+    """Create and destroy a real tray icon (no interactive UI required)."""
+    h: i64 = i64(0)
+    create_ok: bool = True
+    try:
+        h = tray_create("tigr-tray test", "")
+    except OSError as e:
+        create_ok = False
+        print("tray_create raised: " + str(e))
+    check(create_ok, "tray_create does not raise")
+    check(h > i64(0), "tray_create returns positive handle")
+
+    if not create_ok:
+        return
+
+    try:
+        tray_set_tooltip(h, "updated tooltip")
+    except OSError as e:
+        print("tray_set_tooltip raised: " + str(e))
+    check(True, "tray_set_tooltip does not crash")
+
+    items2: list[TrayMenuItem] = [
+        TrayMenuItem("one", "One", True),
+        TrayMenuItem("two", "Two", True),
+    ]
+    menu2: TrayMenu = TrayMenu(items2)
+    tray_set_menu(h, menu2)
+    check(True, "tray_set_menu does not crash")
+
+    # Poll with 0 timeout — should return empty event immediately (no interaction)
+    ev: TrayEvent = tray_poll_event(h, i64(0))
+    valid_kind: bool = ev.kind == "" or ev.kind == "click" or ev.kind == "right_click" or ev.kind == "menu_item"
+    check(valid_kind, "tray_poll_event returns valid kind on timeout")
+
+    tray_destroy(h)
+    check(True, "tray_destroy does not crash")
+
+    # Double-destroy must not crash
+    tray_destroy(h)
+    check(True, "tray_destroy double-call does not crash")

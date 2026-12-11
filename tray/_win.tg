@@ -1,0 +1,555 @@
+"""Windows tray backend: Shell_NotifyIconW + hidden message-only window.
+
+A hidden WS_EX_TOOLWINDOW message-only window (parent HWND_MESSAGE) is
+registered once per process.  Every tray handle maps to one slot in the
+module-level _trays list; its NOTIFYICONDATA uses uID = slot+1.  The shell
+posts WM_TRAY_CALLBACK (WM_USER+1) to the window on every tray interaction.
+win_tray_poll_event drains pending messages with PeekMessageW in a sleep loop
+and returns the first event from the per-tray ring buffer.
+
+Win32 functions used (all stdcall, x64):
+  user32.dll  RegisterClassExW CreateWindowExW DestroyWindow
+              PeekMessageW TranslateMessage DispatchMessageW
+              LoadIconW LoadImageW DestroyIcon
+              CreatePopupMenu AppendMenuW TrackPopupMenu DestroyMenu
+              SetForegroundWindow GetCursorPos GetLastError
+  shell32.dll Shell_NotifyIconW
+  kernel32.dll GetModuleHandleW GetProcAddress LoadLibraryW Sleep
+"""
+
+import mem
+from tray._types import TrayMenuItem, TrayMenu, TrayEvent
+
+
+# ------------------------------------------------------------------ externs ---
+
+@extern("C", dll="user32.dll")
+def RegisterClassExW(wndclassex: int) -> u16:
+    pass
+
+@extern("C", dll="user32.dll")
+def CreateWindowExW(ex_style: u32, class_name: int, window_name: int, style: u32,
+                    x: i32, y: i32, w: i32, h: i32,
+                    parent: int, menu: int, instance: int, param: int) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def DestroyWindow(hwnd: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def PeekMessageW(msg: int, hwnd: int, filter_min: u32, filter_max: u32, remove: u32) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def TranslateMessage(msg: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def DispatchMessageW(msg: int) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def LoadIconW(instance: int, name: int) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def LoadImageW(instance: int, name: int, image_type: u32,
+               cx: i32, cy: i32, flags: u32) -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def DestroyIcon(icon: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def CreatePopupMenu() -> int:
+    pass
+
+@extern("C", dll="user32.dll")
+def AppendMenuW(hmenu: int, flags: u32, id_new_item: int, new_item: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def TrackPopupMenu(hmenu: int, flags: u32, x: i32, y: i32, reserved: i32,
+                   hwnd: int, rect: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def DestroyMenu(hmenu: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def SetForegroundWindow(hwnd: int) -> i32:
+    pass
+
+@extern("C", dll="user32.dll")
+def GetCursorPos(point: int) -> i32:
+    pass
+
+@extern("C", dll="shell32.dll")
+def Shell_NotifyIconW(message: u32, data: int) -> u32:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GetLastError() -> u32:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GetModuleHandleW(name: int) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def GetProcAddress(module: int, name: int) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def LoadLibraryW(name_w: int) -> int:
+    pass
+
+@extern("C", dll="kernel32.dll")
+def Sleep(ms: u32) -> None:
+    pass
+
+
+# ------------------------------------------------------------ Win32 constants ---
+
+WS_EX_TOOLWINDOW: int = 128
+
+# WM_USER+1 as the tray callback message
+WM_TRAY_CALLBACK: int = 1025
+
+# lParam values sent by the shell inside WM_TRAY_CALLBACK
+NIN_SELECT:       int = 1024
+WM_LBUTTONDOWN:   int = 513
+WM_LBUTTONDBLCLK: int = 515
+WM_RBUTTONUP:     int = 517
+WM_CONTEXTMENU:   int = 123
+
+PM_REMOVE:    int = 1
+
+MF_STRING:    int = 0
+MF_SEPARATOR: int = 2048
+
+TPM_LEFTALIGN:   int = 0
+TPM_BOTTOMALIGN: int = 32
+TPM_RETURNCMD:   int = 256
+
+IDI_APPLICATION: int = 32512
+
+NIF_MESSAGE: int = 1
+NIF_ICON:    int = 2
+NIF_TIP:     int = 4
+
+NIM_ADD:    int = 0
+NIM_MODIFY: int = 1
+NIM_DELETE: int = 2
+
+# WNDCLASSEX layout on x64 (80 bytes total)
+# offsets: cbSize(0,u32) style(4,u32) lpfnWndProc(8,ptr) cbClsExtra(16,u32)
+#          cbWndExtra(20,u32) hInstance(24,ptr) hIcon(32,ptr) hCursor(40,ptr)
+#          hbrBackground(48,ptr) lpszMenuName(56,ptr) lpszClassName(64,ptr) hIconSm(72,ptr)
+WNDCLASSEX_SIZE: int = 80
+
+# MSG layout on x64 (48 bytes)
+MSG_SIZE:        int = 48
+MSG_OFF_MESSAGE: int = 8
+MSG_OFF_LPARAM:  int = 24
+
+# NOTIFYICONDATA (Vista+ full size = 952 bytes)
+NDATA_SIZE:          int = 952
+NDATA_OFF_CBSIZE:    int = 0
+NDATA_OFF_HWND:      int = 8
+NDATA_OFF_UID:       int = 16
+NDATA_OFF_UFLAGS:    int = 20
+NDATA_OFF_UCALLBACK: int = 24
+NDATA_OFF_HICON:     int = 32
+NDATA_OFF_SZTIP:     int = 40    # wchar[128] = 256 bytes
+
+RING_CAP: int = 64
+
+
+# ---------------------------------------------------------------- State type ---
+
+class _TrayState:
+    hwnd:     int
+    icon:     int
+    uid:      int
+    ev_kind:  list[int]
+    ev_item:  list[str]
+    head:     int
+    tail:     int
+    menu_ids: list[str]
+
+    def __init__(self, hwnd: int, icon: int, uid: int) -> None:
+        self.hwnd = hwnd
+        self.icon = icon
+        self.uid = uid
+        self.ev_kind = []
+        self.ev_item = []
+        k: int = 0
+        while k < RING_CAP:
+            self.ev_kind.append(0)
+            self.ev_item.append("")
+            k += 1
+        self.head = 0
+        self.tail = 0
+        self.menu_ids = []
+
+
+_trays: list[_TrayState] = []
+_class_registered: bool = False
+_cls_name_block: int = 0
+_class_name: str = "TigrTray"
+
+
+# -------------------------------------------------------- Helpers ---
+
+def _zero_block(block: int, n: int) -> None:
+    """Zero n bytes at address block."""
+    i: int = 0
+    while i < n:
+        mem.write_u8(block + i, 0)
+        i += 1
+
+
+def _get_proc_addr(dll_name: str, func_name: str) -> int:
+    """Return the address of an exported function, or 0 on failure."""
+    dll_w: list[u16] = dll_name.encode_utf16z()
+    dll_block: int = mem.alloc(len(dll_w) * 2)
+    i: int = 0
+    while i < len(dll_w):
+        mem.write_u16(dll_block + i * 2, int(dll_w[i]))
+        i += 1
+    hmod: int = LoadLibraryW(dll_block)
+    mem.free(dll_block)
+    if hmod == 0:
+        return 0
+    fn_bytes: list[u8] = func_name.encode_utf8z()
+    fn_block: int = mem.alloc(len(fn_bytes))
+    j: int = 0
+    while j < len(fn_bytes):
+        mem.write_u8(fn_block + j, int(fn_bytes[j]))
+        j += 1
+    addr: int = GetProcAddress(hmod, fn_block)
+    mem.free(fn_block)
+    return addr
+
+
+def _ensure_class() -> bool:
+    """Register the hidden-window class once; True on success."""
+    global _class_registered
+    global _cls_name_block
+    if _class_registered:
+        return True
+    hinstance: int = GetModuleHandleW(0)
+    defwp: int = _get_proc_addr("user32.dll", "DefWindowProcW")
+    if defwp == 0:
+        return False
+    cls_w: list[u16] = _class_name.encode_utf16z()
+    cls_block: int = mem.alloc(len(cls_w) * 2)
+    i: int = 0
+    while i < len(cls_w):
+        mem.write_u16(cls_block + i * 2, int(cls_w[i]))
+        i += 1
+    _cls_name_block = cls_block
+    icon: int = LoadIconW(0, IDI_APPLICATION)
+    block: int = mem.alloc(WNDCLASSEX_SIZE)
+    _zero_block(block, WNDCLASSEX_SIZE)
+    mem.write_u32(block + 0,  WNDCLASSEX_SIZE)   # cbSize
+    mem.write_u32(block + 4,  3)                  # style CS_HREDRAW|CS_VREDRAW
+    mem.write_i64(block + 8,  defwp)              # lpfnWndProc = DefWindowProcW
+    mem.write_u32(block + 16, 0)                  # cbClsExtra
+    mem.write_u32(block + 20, 0)                  # cbWndExtra
+    mem.write_i64(block + 24, hinstance)           # hInstance
+    mem.write_i64(block + 32, icon)               # hIcon
+    mem.write_i64(block + 40, 0)                  # hCursor
+    mem.write_i64(block + 48, 0)                  # hbrBackground
+    mem.write_i64(block + 56, 0)                  # lpszMenuName
+    mem.write_i64(block + 64, cls_block)          # lpszClassName
+    mem.write_i64(block + 72, icon)               # hIconSm
+    atom: int = int(RegisterClassExW(block))
+    mem.free(block)
+    if atom == 0:
+        return False
+    _class_registered = True
+    return True
+
+
+def _build_ndata(hwnd: int, uid: int, flags: int, callback_msg: int,
+                  icon: int, tooltip: str) -> int:
+    """Allocate and fill a NOTIFYICONDATA block.  Caller must mem.free it."""
+    block: int = mem.alloc(NDATA_SIZE)
+    _zero_block(block, NDATA_SIZE)
+    mem.write_u32(block + NDATA_OFF_CBSIZE,    NDATA_SIZE)
+    mem.write_i64(block + NDATA_OFF_HWND,      hwnd)
+    mem.write_u32(block + NDATA_OFF_UID,       uid)
+    mem.write_u32(block + NDATA_OFF_UFLAGS,    flags)
+    mem.write_u32(block + NDATA_OFF_UCALLBACK, callback_msg)
+    mem.write_i64(block + NDATA_OFF_HICON,     icon)
+    tip_w: list[u16] = tooltip.encode_utf16z()
+    n: int = len(tip_w) - 1   # exclude NUL terminator
+    if n > 127:
+        n = 127
+    i: int = 0
+    while i < n:
+        mem.write_u16(block + NDATA_OFF_SZTIP + i * 2, int(tip_w[i]))
+        i += 1
+    return block
+
+
+# ---------------------------------------------------------------- Ring ops ---
+
+def _ring_push(state: _TrayState, kind: int, item_id: str) -> None:
+    """Enqueue one event (oldest dropped when the ring is full)."""
+    tail: int = state.tail
+    next_tail: int = (tail + 1) & (RING_CAP - 1)
+    if next_tail == state.head:
+        state.head = (state.head + 1) & (RING_CAP - 1)
+    state.ev_kind[tail] = kind
+    state.ev_item[tail] = item_id
+    state.tail = next_tail
+
+
+def _ring_pop(state: _TrayState, out_kind: list[int], out_item: list[str]) -> bool:
+    """Dequeue one event into out_kind[0] / out_item[0].  Returns False if empty."""
+    if state.head == state.tail:
+        return False
+    head: int = state.head
+    out_kind[0] = state.ev_kind[head]
+    out_item[0] = state.ev_item[head]
+    state.head = (head + 1) & (RING_CAP - 1)
+    return True
+
+
+# -------------------------------------------------------------- Message pump ---
+
+def _pump_messages(state: _TrayState) -> None:
+    """Drain pending messages for state.hwnd into the event ring."""
+    msg_block: int = mem.alloc(MSG_SIZE)
+    more: bool = True
+    while more:
+        got: int = int(PeekMessageW(msg_block, state.hwnd, u32(0), u32(0), u32(PM_REMOVE)))
+        if got == 0:
+            more = False
+        else:
+            msg_id: int = int(mem.read_u32(msg_block + MSG_OFF_MESSAGE))
+            if msg_id == WM_TRAY_CALLBACK:
+                lp: int = mem.read_i64(msg_block + MSG_OFF_LPARAM)
+                lp_low: int = lp & 65535
+                if lp_low == WM_LBUTTONDOWN or lp_low == WM_LBUTTONDBLCLK or lp_low == NIN_SELECT:
+                    _ring_push(state, 1, "")
+                elif lp_low == WM_RBUTTONUP or lp_low == WM_CONTEXTMENU:
+                    _show_context_menu(state)
+            TranslateMessage(msg_block)
+            DispatchMessageW(msg_block)
+    mem.free(msg_block)
+
+
+def _show_context_menu(state: _TrayState) -> None:
+    """Display the popup menu and push a menu_item or right_click event."""
+    n_items: int = len(state.menu_ids)
+    if n_items == 0:
+        _ring_push(state, 2, "")
+        return
+    pt_block: int = mem.alloc(8)
+    GetCursorPos(pt_block)
+    cx: int = int(mem.read_i64(pt_block))        # POINT.x (i32 at offset 0)
+    cy_raw: int = mem.read_i64(pt_block)
+    # POINT is two i32s; read x and y separately
+    cx = int(mem.read_u32(pt_block))
+    # read_i32 may not exist; use read_u32 and sign-extend
+    cy_u: int = int(mem.read_u32(pt_block + 4))
+    cy: int = cy_u
+    if cy_u > 2147483647:
+        cy = cy_u - 4294967296
+    mem.free(pt_block)
+    hmenu: int = CreatePopupMenu()
+    if hmenu == 0:
+        _ring_push(state, 2, "")
+        return
+    i: int = 0
+    while i < n_items:
+        entry: str = state.menu_ids[i]
+        sep_pos: int = -1
+        ci: int = 0
+        while ci < len(entry):
+            if entry[ci] == "\x00":
+                sep_pos = ci
+                break
+            ci += 1
+        display: str = entry
+        if sep_pos >= 0:
+            display = entry[sep_pos + 1:]
+        label_w: list[u16] = display.encode_utf16z()
+        label_block: int = mem.alloc(len(label_w) * 2)
+        j: int = 0
+        while j < len(label_w):
+            mem.write_u16(label_block + j * 2, int(label_w[j]))
+            j += 1
+        AppendMenuW(hmenu, u32(MF_STRING), i + 1, label_block)
+        mem.free(label_block)
+        i += 1
+    SetForegroundWindow(state.hwnd)
+    flags: int = TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD
+    cmd: int = int(TrackPopupMenu(hmenu, u32(flags), i32(cx), i32(cy), i32(0), state.hwnd, 0))
+    DestroyMenu(hmenu)
+    if cmd > 0 and cmd <= n_items:
+        entry2: str = state.menu_ids[cmd - 1]
+        sep2: int = -1
+        ci2: int = 0
+        while ci2 < len(entry2):
+            if entry2[ci2] == "\x00":
+                sep2 = ci2
+                break
+            ci2 += 1
+        item_id: str = entry2
+        if sep2 >= 0:
+            item_id = entry2[0:sep2]
+        _ring_push(state, 3, item_id)
+    else:
+        _ring_push(state, 2, "")
+
+
+# ---------------------------------------------------------------- Public API ---
+
+def win_tray_create(tooltip: str, icon_path: str) -> i64:
+    """Create a Windows system tray icon and return a 1-based handle."""
+    if not _ensure_class():
+        raise OSError("tigr-tray: RegisterClassExW failed (error " + str(int(GetLastError())) + ")")
+    hinstance: int = GetModuleHandleW(0)
+    cls_w: list[u16] = _class_name.encode_utf16z()
+    cls_block: int = mem.alloc(len(cls_w) * 2)
+    i: int = 0
+    while i < len(cls_w):
+        mem.write_u16(cls_block + i * 2, int(cls_w[i]))
+        i += 1
+    hwnd: int = CreateWindowExW(
+        u32(WS_EX_TOOLWINDOW), cls_block, 0, u32(0),
+        i32(0), i32(0), i32(0), i32(0),
+        -3, 0, hinstance, 0
+    )
+    mem.free(cls_block)
+    if hwnd == 0:
+        raise OSError("tigr-tray: CreateWindowExW failed (error " + str(int(GetLastError())) + ")")
+    icon: int = 0
+    if icon_path != "":
+        icon = _load_icon_file(icon_path)
+    if icon == 0:
+        icon = LoadIconW(0, IDI_APPLICATION)
+    slot: int = -1
+    si: int = 0
+    while si < len(_trays):
+        if _trays[si].hwnd == 0:
+            slot = si
+            break
+        si += 1
+    uid: int = 0
+    if slot == -1:
+        slot = len(_trays)
+        uid = slot + 1
+        _trays.append(_TrayState(hwnd, icon, uid))
+    else:
+        uid = slot + 1
+        _trays[slot] = _TrayState(hwnd, icon, uid)
+    flags: int = NIF_MESSAGE | NIF_ICON | NIF_TIP
+    ndata: int = _build_ndata(hwnd, uid, flags, WM_TRAY_CALLBACK, icon, tooltip)
+    result: int = int(Shell_NotifyIconW(u32(NIM_ADD), ndata))
+    mem.free(ndata)
+    if result == 0:
+        DestroyWindow(hwnd)
+        _trays[slot].hwnd = 0
+        raise OSError("tigr-tray: Shell_NotifyIconW NIM_ADD failed (error " + str(int(GetLastError())) + ")")
+    return i64(slot + 1)
+
+
+def _load_icon_file(path: str) -> int:
+    """Load a .ico file; returns 0 on failure."""
+    path_w: list[u16] = path.encode_utf16z()
+    path_block: int = mem.alloc(len(path_w) * 2)
+    i: int = 0
+    while i < len(path_w):
+        mem.write_u16(path_block + i * 2, int(path_w[i]))
+        i += 1
+    icon: int = LoadImageW(0, path_block, u32(1), i32(0), i32(0), u32(16))
+    mem.free(path_block)
+    return icon
+
+
+def _find_tray(handle: i64) -> int:
+    """Return the slot index for handle, or -1 if invalid."""
+    idx: int = int(handle) - 1
+    if idx < 0 or idx >= len(_trays):
+        return -1
+    if _trays[idx].hwnd == 0:
+        return -1
+    return idx
+
+
+def win_tray_set_tooltip(handle: i64, tooltip: str) -> None:
+    """Update the tooltip of an existing tray icon."""
+    idx: int = _find_tray(handle)
+    if idx < 0:
+        return
+    state: _TrayState = _trays[idx]
+    ndata: int = _build_ndata(state.hwnd, state.uid, NIF_TIP, 0, 0, tooltip)
+    Shell_NotifyIconW(u32(NIM_MODIFY), ndata)
+    mem.free(ndata)
+
+
+def win_tray_set_menu(handle: i64, menu: TrayMenu) -> None:
+    """Replace the context menu."""
+    idx: int = _find_tray(handle)
+    if idx < 0:
+        return
+    state: _TrayState = _trays[idx]
+    state.menu_ids = []
+    for item in menu.items:
+        state.menu_ids.append(item.id + "\x00" + item.label)
+
+
+def win_tray_poll_event(handle: i64, timeout_ms: i64) -> TrayEvent:
+    """Wait up to timeout_ms ms for the next event."""
+    idx: int = _find_tray(handle)
+    if idx < 0:
+        return TrayEvent("", "")
+    state: _TrayState = _trays[idx]
+    out_kind: list[int] = [0]
+    out_item: list[str] = [""]
+    _pump_messages(state)
+    if _ring_pop(state, out_kind, out_item):
+        return _kind_to_event(out_kind[0], out_item[0])
+    waited: i64 = i64(0)
+    slice_ms: i64 = i64(10)
+    while waited < timeout_ms:
+        Sleep(u32(int(slice_ms)))
+        waited = waited + slice_ms
+        _pump_messages(state)
+        if _ring_pop(state, out_kind, out_item):
+            return _kind_to_event(out_kind[0], out_item[0])
+    return TrayEvent("", "")
+
+
+def _kind_to_event(kind: int, item_id: str) -> TrayEvent:
+    if kind == 1:
+        return TrayEvent("click", "")
+    if kind == 2:
+        return TrayEvent("right_click", "")
+    if kind == 3:
+        return TrayEvent("menu_item", item_id)
+    return TrayEvent("", "")
+
+
+def win_tray_destroy(handle: i64) -> None:
+    """Remove the tray icon and release all resources."""
+    idx: int = _find_tray(handle)
+    if idx < 0:
+        return
+    state: _TrayState = _trays[idx]
+    ndata: int = _build_ndata(state.hwnd, state.uid, 0, 0, 0, "")
+    Shell_NotifyIconW(u32(NIM_DELETE), ndata)
+    mem.free(ndata)
+    DestroyIcon(state.icon)
+    DestroyWindow(state.hwnd)
+    state.hwnd = 0
+    state.icon = 0

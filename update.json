@@ -1,0 +1,14 @@
+{
+  "name": "tigr-tray",
+  "description": "System tray icon with menu and click events for Tigr.",
+  "imports": [
+    "tray"
+  ],
+  "verified_targets": [
+    "windows-x64"
+  ],
+  "latest": "",
+  "versions": {},
+  "upstream": "https://github.com/tauri-apps/tray-icon",
+  "upstream_license": "MIT OR Apache-2.0"
+}

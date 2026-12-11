@@ -1,0 +1,58 @@
+"""tigr-tray: system tray icon with menu and click events (Windows x64).
+
+Ported from tray-icon (MIT OR Apache-2.0, https://github.com/tauri-apps/tray-icon).
+Backend: Shell_NotifyIconW via a hidden message-only window.
+
+Usage:
+
+    import tray
+
+    h = tray.tray_create("My App")
+    tray.tray_set_menu(h, tray.TrayMenu([
+        tray.TrayMenuItem("quit", "Quit", True),
+    ]))
+    while True:
+        ev = tray.tray_poll_event(h, 500)
+        if ev.kind == "menu_item" and ev.item_id == "quit":
+            break
+    tray.tray_destroy(h)
+"""
+
+from tray._types import TrayMenuItem, TrayMenu, TrayEvent
+from tray._win import win_tray_create, win_tray_set_tooltip, win_tray_set_menu
+from tray._win import win_tray_poll_event, win_tray_destroy
+
+VERSION: str = "0.1.0"
+
+
+def tray_create(tooltip: str, icon_path: str = "") -> i64:
+    """Create a tray icon and return a handle.
+
+    tooltip   -- text shown when the cursor rests on the icon
+    icon_path -- path to a .ico file; "" uses the default application icon
+    Returns a positive handle, or raises OSError on failure.
+    """
+    return win_tray_create(tooltip, icon_path)
+
+
+def tray_set_tooltip(handle: i64, tooltip: str) -> None:
+    """Update the tooltip text of an existing tray icon."""
+    win_tray_set_tooltip(handle, tooltip)
+
+
+def tray_set_menu(handle: i64, menu: TrayMenu) -> None:
+    """Replace the context menu of an existing tray icon."""
+    win_tray_set_menu(handle, menu)
+
+
+def tray_poll_event(handle: i64, timeout_ms: i64) -> TrayEvent:
+    """Wait up to timeout_ms milliseconds for the next tray event.
+
+    Returns TrayEvent("", "") when the timeout expires with no event.
+    """
+    return win_tray_poll_event(handle, timeout_ms)
+
+
+def tray_destroy(handle: i64) -> None:
+    """Remove the tray icon and free all associated resources."""
+    win_tray_destroy(handle)

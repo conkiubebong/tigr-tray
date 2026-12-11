@@ -1,0 +1,43 @@
+"""Linux tray backend: stub.
+
+A full Linux implementation requires either libappindicator3 (GTK-based
+desktop environments) or the StatusNotifierItem D-Bus protocol (KDE/GNOME
+modern).  Neither is bundled with Tigr's standard library.
+
+All five entry points raise OSError with a descriptive message so callers
+get a clear error rather than a silent no-op.
+"""
+
+from tray._types import TrayEvent
+
+
+def linux_tray_create(tooltip: str, icon_path: str) -> i64:
+    """Not implemented: raises OSError with installation guidance."""
+    raise OSError(
+        "tigr-tray: Linux tray support requires libappindicator3 or a "
+        "StatusNotifierItem D-Bus implementation.  "
+        "Install libappindicator3-dev (Debian/Ubuntu) or "
+        "libappindicator-gtk3 (Fedora), then rebuild."
+    )
+    return i64(0)
+
+
+def linux_tray_set_tooltip(handle: i64, tooltip: str) -> None:
+    """Not implemented on Linux."""
+    raise OSError("tigr-tray: not implemented on Linux (see tray._linux for details)")
+
+
+def linux_tray_set_menu(handle: i64, menu) -> None:
+    """Not implemented on Linux."""
+    raise OSError("tigr-tray: not implemented on Linux (see tray._linux for details)")
+
+
+def linux_tray_poll_event(handle: i64, timeout_ms: i64) -> TrayEvent:
+    """Not implemented on Linux."""
+    raise OSError("tigr-tray: not implemented on Linux (see tray._linux for details)")
+    return TrayEvent("", "")
+
+
+def linux_tray_destroy(handle: i64) -> None:
+    """Not implemented on Linux."""
+    raise OSError("tigr-tray: not implemented on Linux (see tray._linux for details)")
