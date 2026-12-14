@@ -98,3 +98,6 @@ def _test_windows() -> None:
     # Double-destroy must not crash
     tray_destroy(h)
     check(True, "tray_destroy double-call does not crash")
+
+
+main()

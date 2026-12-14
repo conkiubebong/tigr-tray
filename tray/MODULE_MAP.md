@@ -38,7 +38,10 @@ tray.tray_destroy(handle: i64)
 | `tray/__init__.tg` | public API; re-exports types, calls Windows backend |
 | `tray/_types.tg` | shared data classes (TrayMenuItem, TrayMenu, TrayEvent) |
 | `tray/_win.tg` | Windows backend: Shell_NotifyIconW + hidden HWND |
-| `tray/_linux.tg` | Linux stub: raises OSError with guidance |
+| `tray/_linux.tg` | Linux stub: raises OSError with guidance (not imported by `tray`) |
+| `tray/docs/` | user documentation |
+| `tray/LICENSE-MIT`, `tray/LICENSE-APACHE` | licences |
+| `tests/test_tray.tg`, `tests/run_tests.ps1` | tests (Windows x64) |
 
 ## Upstream
 
