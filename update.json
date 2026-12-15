@@ -1,6 +1,10 @@
 {
   "name": "tigr_tray",
   "description": "System tray icon with menu and click events for Tigr.",
+  "summary": "System tray (notification area) icon with context menu and click events; Windows x64 only.",
+  "domain": "ui-desktop",
+  "use_when": "Use it to add a Windows tray icon and menu to a background app; for one-off popups use tigr_notify.",
+  "keywords": ["tray", "system tray", "notification area", "icon", "menu", "windows", "taskbar"],
   "latest": "v0.1.0",
   "versions": {
     "v0.1.0": {
