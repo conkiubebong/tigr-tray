@@ -4,13 +4,27 @@
   "summary": "System tray (notification area) icon with context menu and click events; Windows x64 only.",
   "domain": "ui-desktop",
   "use_when": "Use it to add a Windows tray icon and menu to a background app; for one-off popups use tigr_notify.",
-  "keywords": ["tray", "system tray", "notification area", "icon", "menu", "windows", "taskbar"],
-  "latest": "v0.1.0",
+  "keywords": [
+    "tray",
+    "system tray",
+    "notification area",
+    "icon",
+    "menu",
+    "windows",
+    "taskbar"
+  ],
+  "latest": "v0.1.1",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr_tray/releases/download/v0.1.0/tigr_tray-v0.1.0.zip",
       "sha256": "5e3076284e910f719e20a10a0618f07a87467296e405a482bb85a6ee61bb7646",
       "date": "2026-12-15",
+      "dependencies": {}
+    },
+    "v0.1.1": {
+      "url": "https://github.com/conkiubebong/tigr_tray/releases/download/v0.1.1/tigr_tray-v0.1.1.zip",
+      "sha256": "5e3076284e910f719e20a10a0618f07a87467296e405a482bb85a6ee61bb7646",
+      "date": "2026-12-16",
       "dependencies": {}
     }
   },
