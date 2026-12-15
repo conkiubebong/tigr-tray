@@ -1,4 +1,4 @@
-"""Tests for tigr-tray (Windows x64).
+"""Tests for tigr_tray (Windows x64).
 
 Run via tests/run_tests.ps1.
 """
@@ -63,7 +63,7 @@ def _test_windows() -> None:
     h: i64 = i64(0)
     create_ok: bool = True
     try:
-        h = tray_create("tigr-tray test", "")
+        h = tray_create("tigr_tray test", "")
     except OSError as e:
         create_ok = False
         print("tray_create raised: " + str(e))

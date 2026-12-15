@@ -1,4 +1,4 @@
-"""tigr-tray: system tray icon with menu and click events (Windows x64).
+"""tigr_tray: system tray icon with menu and click events (Windows x64).
 
 Ported from tray-icon (MIT OR Apache-2.0, https://github.com/tauri-apps/tray-icon).
 Backend: Shell_NotifyIconW via a hidden message-only window.

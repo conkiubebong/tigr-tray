@@ -416,7 +416,7 @@ def _show_context_menu(state: _TrayState) -> None:
 def win_tray_create(tooltip: str, icon_path: str) -> i64:
     """Create a Windows system tray icon and return a 1-based handle."""
     if not _ensure_class():
-        raise OSError("tigr-tray: RegisterClassExW failed (error " + str(int(GetLastError())) + ")")
+        raise OSError("tigr_tray: RegisterClassExW failed (error " + str(int(GetLastError())) + ")")
     hinstance: int = GetModuleHandleW(0)
     cls_w: list[u16] = _class_name.encode_utf16z()
     cls_block: int = mem.alloc(len(cls_w) * 2)
@@ -431,7 +431,7 @@ def win_tray_create(tooltip: str, icon_path: str) -> i64:
     )
     mem.free(cls_block)
     if hwnd == 0:
-        raise OSError("tigr-tray: CreateWindowExW failed (error " + str(int(GetLastError())) + ")")
+        raise OSError("tigr_tray: CreateWindowExW failed (error " + str(int(GetLastError())) + ")")
     icon: int = 0
     if icon_path != "":
         icon = _load_icon_file(icon_path)
@@ -459,7 +459,7 @@ def win_tray_create(tooltip: str, icon_path: str) -> i64:
     if result == 0:
         DestroyWindow(hwnd)
         _trays[slot].hwnd = 0
-        raise OSError("tigr-tray: Shell_NotifyIconW NIM_ADD failed (error " + str(int(GetLastError())) + ")")
+        raise OSError("tigr_tray: Shell_NotifyIconW NIM_ADD failed (error " + str(int(GetLastError())) + ")")
     return i64(slot + 1)
 
 

@@ -1,4 +1,4 @@
-"""Shared data types for tigr-tray (imported by both the public API and backends)."""
+"""Shared data types for tigr_tray (imported by both the public API and backends)."""
 
 
 class TrayMenuItem:
