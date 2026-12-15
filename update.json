@@ -1,5 +1,5 @@
 {
-  "name": "tigr-tray",
+  "name": "tigr_tray",
   "description": "System tray icon with menu and click events for Tigr.",
   "imports": [
     "tray"

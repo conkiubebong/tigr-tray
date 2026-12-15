@@ -1,4 +1,4 @@
-# tigr-tray documentation
+# tigr_tray documentation
 
 - [Usage](usage.md): create an icon, set the icon file and tooltip, remove it.
 - [Menu and events](menu-and-events.md): context menu, polling, event kinds.

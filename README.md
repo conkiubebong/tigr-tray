@@ -1,11 +1,11 @@
-# tigr-tray
+# tigr_tray
 
 System tray (notification area) icon with a context menu and click events for Tigr. Windows x64 only.
 
 ## Install
 
 ```
-daomai install tigr-tray
+daomai install tigr_tray
 ```
 
 ## Quick start

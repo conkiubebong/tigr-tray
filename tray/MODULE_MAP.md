@@ -1,4 +1,4 @@
-# tigr-tray module map
+# tigr_tray module map
 
 ## Import name
 
